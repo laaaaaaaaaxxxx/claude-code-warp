@@ -70,7 +70,8 @@ fi
 # so a Stop with any of them pending is a pause rather than the end of the session. Background
 # shells (Bash run_in_background, Monitor) are not counted: the agent is idle while they run.
 # Default to 0 so --argjson always receives a number and the notification is never dropped.
-BACKGROUND_TASK_COUNT=$(echo "$INPUT" | jq -r '[.background_tasks // [] | .[] | select(.type != "shell")] | length' 2>/dev/null)
+BACKGROUND_TASK_COUNT=$(echo "$INPUT" | jq -r '[.background_tasks // [] | .[] | select(.type != "shell" and .type != "monitor")] | length' 2>/dev/null)
+BACKGROUND_SHELLS=$(echo "$INPUT" | jq -c '[.background_tasks // [] | .[] | select(.type == "shell" or .type == "monitor") | {description, command}]')
 SESSION_CRON_COUNT=$(echo "$INPUT" | jq -r '.session_crons // [] | length' 2>/dev/null)
 QUEUED_PROMPT_COUNT=$(jq -n '[inputs | select(.type == "queue-operation") | .operation] | (map(select(. == "enqueue")) | length) - (map(select(. == "dequeue" or . == "remove")) | length)' "$TRANSCRIPT_PATH")
 
@@ -79,6 +80,7 @@ BODY=$(build_payload "$INPUT" "stop" \
     --arg response "$RESPONSE" \
     --arg transcript_path "$TRANSCRIPT_PATH" \
     --argjson background_task_count "$(( ${BACKGROUND_TASK_COUNT:-0} + QUEUED_PROMPT_COUNT ))" \
-    --argjson session_cron_count "${SESSION_CRON_COUNT:-0}")
+    --argjson session_cron_count "${SESSION_CRON_COUNT:-0}" \
+    --argjson background_shells "$BACKGROUND_SHELLS")
 
 "$SCRIPT_DIR/warp-notify.sh" "warp://cli-agent" "$BODY"
