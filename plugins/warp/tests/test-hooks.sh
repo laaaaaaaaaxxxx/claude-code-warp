@@ -107,16 +107,11 @@ echo "--- Stop event pending background work ---"
 STOP_INPUT='{"session_id":"s1","cwd":"/tmp/proj","background_tasks":[{"id":"t1","type":"shell","status":"running","description":"Start dev server","command":"npm run dev"},{"id":"t2","type":"subagent","status":"running","description":"Review diff"},{"id":"t3","type":"monitor","status":"running","description":"Watch build log","command":"tail -f build.log"}],"session_crons":[{"id":"c1","schedule":"* * * * *"}]}'
 PAYLOAD=$(build_payload "$STOP_INPUT" "stop" \
     --argjson background_task_count "$(echo "$STOP_INPUT" | jq -r '[.background_tasks // [] | .[] | select(.type != "shell" and .type != "monitor")] | length')" \
-    --argjson session_cron_count "$(echo "$STOP_INPUT" | jq -r '.session_crons // [] | length')" \
-    --argjson background_shells "$(echo "$STOP_INPUT" | jq -c '[.background_tasks // [] | .[] | select(.type == "shell" or .type == "monitor") | {description, command}]')")
+    --argjson session_cron_count "$(echo "$STOP_INPUT" | jq -r '.session_crons // [] | length')")
 assert_json_field "background_task_count is numeric" "$PAYLOAD" ".background_task_count | type" "number"
 assert_json_field "background_task_count excludes shell and monitor" "$PAYLOAD" ".background_task_count" "1"
 assert_json_field "session_cron_count merged" "$PAYLOAD" ".session_cron_count" "1"
-assert_json_field "background_shells lists shell and monitor" "$PAYLOAD" ".background_shells | length" "2"
-assert_json_field "background_shells carries description" "$PAYLOAD" ".background_shells[0].description" "Start dev server"
-assert_json_field "background_shells carries command" "$PAYLOAD" ".background_shells[1].command" "tail -f build.log"
 assert_eq "missing arrays count as 0" "0" "$(echo '{"session_id":"s1"}' | jq -r '[.background_tasks // [] | .[] | select(.type != "shell" and .type != "monitor")] | length')"
-assert_eq "missing arrays list no shells" "[]" "$(echo '{"session_id":"s1"}' | jq -c '[.background_tasks // [] | .[] | select(.type == "shell" or .type == "monitor") | {description, command}]')"
 
 echo ""
 echo "--- Permission request event ---"
@@ -329,6 +324,7 @@ echo ""
 echo "--- Stop hook end to end ---"
 
 STOP_DIR=$(mktemp -d)
+mkdir "$STOP_DIR/tasks"
 : > "$STOP_DIR/transcript.jsonl"
 
 # Prints the JSON body Warp receives when Claude Code stops with the given background tasks.
@@ -340,11 +336,36 @@ stop_body() {
         cut -d ';' -f 4-16 | tr -d '\007'    # Warp keeps 16 fields and the body starts at the 4th
 }
 
+# The server runs under a shell with its own output redirected, like `npm run dev > dev.log`.
+bash -c 'python3 -c "
+import socket, time
+s = socket.socket(); s.bind((\"127.0.0.1\", 0)); s.listen()
+open(\"$0/ready\", \"w\"); time.sleep(60)" > "$0/server.log" 2>&1; true' "$STOP_DIR" > "$STOP_DIR/tasks/server1.output" 2>&1 &
+SERVER_PID=$!
+until [ -e "$STOP_DIR/ready" ]; do sleep 0.1; done
+
+SERVER='{"id":"server1","type":"shell","description":"Start dev server","command":"npm run dev"}'
+TESTS='{"id":"tests1","type":"shell","description":"","command":"pytest -q\necho done"}'
+WATCH='{"id":"watch1","type":"monitor","description":"Watch build log","command":"tail -f build.log"}'
 LONG=$(jq -nc --arg c "$(printf 'step %s; ' $(seq 20))find . -exec rm {} \\;" '{id:"long1",type:"shell",description:"Long; command",command:$c}')
 
+BODY=$(stop_body "[$SERVER,$TESTS,$WATCH]")
+assert_json_field "shells and monitors are listed" "$BODY" ".background_shells | length" "3"
+assert_json_field "shell that listens on a port is a service" "$BODY" ".background_shells[0].is_service" "true"
+assert_json_field "shell without a port is not a service" "$BODY" ".background_shells[1].is_service" "false"
+assert_json_field "task id stays out of the message" "$BODY" ".background_shells[0] | has(\"id\")" "false"
+assert_json_field "message skips the service, falls back to the command" "$BODY" ".completion_message" "Waiting on: pytest -q +1"
+BODY=$(stop_body "[$SERVER]")
+assert_json_field "only services leave the text to Warp" "$BODY" ".completion_message" "null"
+BODY=$(stop_body "[]")
+assert_json_field "no shells report an empty list" "$BODY" ".background_shells | tojson" "[]"
+assert_json_field "no shells leave the text to Warp" "$BODY" ".completion_message" "null"
 BODY=$(stop_body "[$LONG]")
 assert_json_field "command with many semicolons arrives whole" "$BODY" ".background_shells[0].command" "$(echo "$LONG" | jq -r .command)"
+assert_json_field "message keeps its semicolon" "$BODY" ".completion_message" "Waiting on: Long; command"
 
+pkill -P "$SERVER_PID"
+wait "$SERVER_PID" 2>/dev/null
 rm -rf "$STOP_DIR"
 
 # --- Summary ---
