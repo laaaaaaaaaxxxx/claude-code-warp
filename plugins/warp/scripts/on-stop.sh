@@ -79,13 +79,6 @@ if [ "$BACKGROUND_SHELLS" != "[]" ]; then
     BACKGROUND_SHELLS=$(echo "$BACKGROUND_SHELLS" | jq -c --arg listening "$(listening_task_ids)" \
         '($listening | split("\n")) as $ids | map({description, command, is_service: (.id | IN($ids[]))})')
 fi
-# Services never finish, so only the other shells are worth waiting on. With none of those, null
-# leaves the notification text to Warp.
-COMPLETION_MESSAGE=$(echo "$BACKGROUND_SHELLS" | jq -c '
-    map(select(.is_service | not) | [.description, .command] | map(select(. != null and . != "")) | first // "" | split("\n")[0] // "")
-    | if length == 0 then null
-      elif length == 1 then "Waiting on: \(.[0])"
-      else "Waiting on: \(.[0]) +\(length - 1)" end')
 SESSION_CRON_COUNT=$(echo "$INPUT" | jq -r '.session_crons // [] | length' 2>/dev/null)
 QUEUED_PROMPT_COUNT=$(jq -n '[inputs | select(.type == "queue-operation") | .operation] | (map(select(. == "enqueue")) | length) - (map(select(. == "dequeue" or . == "remove")) | length)' "$TRANSCRIPT_PATH")
 
@@ -95,7 +88,6 @@ BODY=$(build_payload "$INPUT" "stop" \
     --arg transcript_path "$TRANSCRIPT_PATH" \
     --argjson background_task_count "$(( ${BACKGROUND_TASK_COUNT:-0} + QUEUED_PROMPT_COUNT ))" \
     --argjson session_cron_count "${SESSION_CRON_COUNT:-0}" \
-    --argjson background_shells "$BACKGROUND_SHELLS" \
-    --argjson completion_message "$COMPLETION_MESSAGE")
+    --argjson background_shells "$BACKGROUND_SHELLS")
 
 "$SCRIPT_DIR/warp-notify.sh" "warp://cli-agent" "$BODY"

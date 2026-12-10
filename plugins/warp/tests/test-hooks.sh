@@ -349,26 +349,20 @@ TESTS='{"id":"tests1","type":"shell","description":"","command":"pytest -q\necho
 WATCH='{"id":"watch1","type":"monitor","description":"Watch build log","command":"tail -f build.log"}'
 # Claude Code arms this one itself after publishing an artifact; no shell is behind it.
 ARTIFACT='{"id":"artifact1","type":"monitor","description":"live updates for artifact","command":null}'
-LONG=$(jq -nc --arg c "$(printf 'step %s; ' $(seq 20))find . -exec rm {} \\;" '{id:"long1",type:"shell",description:"Long; command",command:$c}')
+LONG=$(jq -nc --arg c "$(printf 'step %s; ' $(seq 20))find . -exec rm {} \\;" '{id:"long1",type:"shell",description:"Long command",command:$c}')
 
 BODY=$(stop_body "[$SERVER,$TESTS,$WATCH]")
 assert_json_field "shells and monitors are listed" "$BODY" ".background_shells | length" "3"
 assert_json_field "shell that listens on a port is a service" "$BODY" ".background_shells[0].is_service" "true"
 assert_json_field "shell without a port is not a service" "$BODY" ".background_shells[1].is_service" "false"
 assert_json_field "task id stays out of the message" "$BODY" ".background_shells[0] | has(\"id\")" "false"
-assert_json_field "message skips the service, falls back to the command" "$BODY" ".completion_message" "Waiting on: pytest -q +1"
-BODY=$(stop_body "[$SERVER]")
-assert_json_field "only services leave the text to Warp" "$BODY" ".completion_message" "null"
 BODY=$(stop_body "[]")
 assert_json_field "no shells report an empty list" "$BODY" ".background_shells | tojson" "[]"
-assert_json_field "no shells leave the text to Warp" "$BODY" ".completion_message" "null"
 BODY=$(stop_body "[$ARTIFACT,$WATCH]")
 assert_json_field "task without a command is not a shell" "$BODY" ".background_shells | map(.description) | tojson" '["Watch build log"]'
-assert_json_field "message skips the task without a command" "$BODY" ".completion_message" "Waiting on: Watch build log"
 assert_json_field "task without a command does not keep the session in progress" "$BODY" ".background_task_count" "0"
 BODY=$(stop_body "[$LONG]")
 assert_json_field "command with many semicolons arrives whole" "$BODY" ".background_shells[0].command" "$(echo "$LONG" | jq -r .command)"
-assert_json_field "message keeps its semicolon" "$BODY" ".completion_message" "Waiting on: Long; command"
 
 pkill -P "$SERVER_PID"
 wait "$SERVER_PID" 2>/dev/null
