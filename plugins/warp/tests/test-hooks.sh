@@ -325,6 +325,28 @@ for HOOK in on-permission-request.sh on-prompt-submit.sh on-post-tool-use.sh; do
     assert_eq "$HOOK exits 0 without protocol version" "0" "$?"
 done
 
+echo ""
+echo "--- Stop hook end to end ---"
+
+STOP_DIR=$(mktemp -d)
+: > "$STOP_DIR/transcript.jsonl"
+
+# Prints the JSON body Warp receives when Claude Code stops with the given background tasks.
+stop_body() {
+    jq -nc --arg transcript "$STOP_DIR/transcript.jsonl" --argjson tasks "$1" \
+        '{session_id: "s1", cwd: "/tmp/proj", transcript_path: $transcript, background_tasks: $tasks}' |
+        WARP_CLI_AGENT_PROTOCOL_VERSION=1 WARP_CLIENT_VERSION=local CLAUDE_CODE_VERSION=2.1.141 \
+            bash "$HOOK_DIR/on-stop.sh" | jq -r '.terminalSequence' |
+        cut -d ';' -f 4-16 | tr -d '\007'    # Warp keeps 16 fields and the body starts at the 4th
+}
+
+LONG=$(jq -nc --arg c "$(printf 'step %s; ' $(seq 20))find . -exec rm {} \\;" '{id:"long1",type:"shell",description:"Long; command",command:$c}')
+
+BODY=$(stop_body "[$LONG]")
+assert_json_field "command with many semicolons arrives whole" "$BODY" ".background_shells[0].command" "$(echo "$LONG" | jq -r .command)"
+
+rm -rf "$STOP_DIR"
+
 # --- Summary ---
 
 echo ""
