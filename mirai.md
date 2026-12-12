@@ -131,3 +131,19 @@ commit:删去通知正文
   - agent: 它没有看得到的出口，见 warp 仓库的 `mirai.md` `commit:删去通知正文`。
 - tests:
   - agent: `test-hooks.sh` 74 个全过。
+
+commit:合并掉的通知不算排队
+- title:
+  - 🐛 fix(EPY-1230): 被合并掉的任务通知不再算作排队
+- What:
+  - agent: Stop 时回放 `queue-operation` 代替加减计数，带多个 `<task-id>` 的 enqueue 吃掉队里同 id 的原条目；`claude-bridge-kiro` 的手工副本已同步。
+- Why:
+  - agent: Claude Code 把排队中的任务通知合并成一条再出队，原条目不记 dequeue / remove；加减计数从此每次 Stop 多报，Warp 一直停在 In progress。
+- How:
+  - agent: Stop 事件到达时
+    -- 队里只剩被合并掉的原条目 → 计数为 0 → Warp 切成功
+    -- `remove` 的文本与 enqueue 对不上（`cross-session-message`）→ 去掉队首，与加减计数一致
+- tests:
+  - agent: `test-hooks.sh` 75 个全过，含新增 1 个：合并；改之前它失败。
+  - agent: 回放近 30 天 5581 次 Stop：多报的 26 次全部清零（STI-1068、STI-1010），新增误报 0，真排队的 5 次照报。
+  - agent: 新版 `on-stop.sh` 吃 STI-1068 截到 2026-12-12 08:09:25 的 transcript，`background_task_count` 从 Warp 当时收到的 2 变为 0。

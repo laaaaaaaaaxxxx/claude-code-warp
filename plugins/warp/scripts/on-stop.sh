@@ -80,7 +80,24 @@ if [ "$BACKGROUND_SHELLS" != "[]" ]; then
         '($listening | split("\n")) as $ids | map({description, command, is_service: (.id | IN($ids[]))})')
 fi
 SESSION_CRON_COUNT=$(echo "$INPUT" | jq -r '.session_crons // [] | length' 2>/dev/null)
-QUEUED_PROMPT_COUNT=$(jq -n '[inputs | select(.type == "queue-operation") | .operation] | (map(select(. == "enqueue")) | length) - (map(select(. == "dequeue" or . == "remove")) | length)' "$TRANSCRIPT_PATH")
+# guard: Claude Code merges task notifications still in the queue into one enqueue and logs no
+# dequeue for the originals, so a plain enqueue - dequeue - remove count would keep them pending
+# forever. A remove whose text differs from its enqueue (cross-session messages) still takes one
+# off the queue.
+QUEUED_PROMPT_COUNT=$(jq -n '
+    reduce (inputs | select(.type == "queue-operation")) as $op ([];
+        ($op.content // "" | tostring) as $content
+        | if $op.operation == "enqueue" then
+            [$content | scan("<task-id>([^<]*)</task-id>") | .[0]] as $task_ids
+            | (if ($task_ids | length) > 1
+               then map(select(((.task_ids | length) > 0 and all(.task_ids[]; IN($task_ids[]))) | not))
+               else . end)
+              + [{content: $content, task_ids: $task_ids}]
+          elif $op.operation == "dequeue" then .[1:]
+          elif $op.operation == "remove" then
+            (map(.content) | index($content)) as $index | if $index == null then .[1:] else del(.[$index]) end
+          else . end)
+    | length' "$TRANSCRIPT_PATH")
 
 BODY=$(build_payload "$INPUT" "stop" \
     --arg query "$QUERY" \

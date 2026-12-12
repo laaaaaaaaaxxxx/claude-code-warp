@@ -364,6 +364,22 @@ assert_json_field "task without a command does not keep the session in progress"
 BODY=$(stop_body "[$LONG]")
 assert_json_field "command with many semicolons arrives whole" "$BODY" ".background_shells[0].command" "$(echo "$LONG" | jq -r .command)"
 
+# Writes the transcript's queue operations, one "<operation> <content>" argument each.
+queue_ops() {
+    for OP in "$@"; do
+        jq -nc --arg op "${OP%% *}" --arg c "${OP#* }" \
+            '{type: "queue-operation", operation: $op} + (if $c == "" then {} else {content: $c} end)'
+    done > "$STOP_DIR/transcript.jsonl"
+}
+NOTE_A=$'<task-notification>\n<task-id>a1</task-id>\n</task-notification>'
+NOTE_B=$'<task-notification>\n<task-id>b1</task-id>\n</task-notification>'
+NOTE_AB=$'<task-notification>\n<task-id>a1</task-id>\n<task-id>b1</task-id>\n</task-notification>'
+
+queue_ops "enqueue $NOTE_A" "enqueue $NOTE_B" "enqueue $NOTE_AB" "dequeue "
+BODY=$(stop_body "[]")
+assert_json_field "merged task notifications leave nothing queued" "$BODY" ".background_task_count" "0"
+: > "$STOP_DIR/transcript.jsonl"
+
 pkill -P "$SERVER_PID"
 wait "$SERVER_PID" 2>/dev/null
 rm -rf "$STOP_DIR"
