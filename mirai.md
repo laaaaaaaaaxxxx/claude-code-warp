@@ -8,7 +8,7 @@ oss:自构建
 - How:
   - agent: Claude Code 会话启动时
     -- 插件市场 `claude-code-warp` 为目录来源 → `warp` 从克隆的 `plugins/warp` 原地读取
-  - agent: `custom` 上的补丁改动后
+  - agent: `main` 上的补丁改动后
     -- 新会话或 `/reload-plugins` → 生效，不经 `plugin update`
     -- `claude-bridge-kiro` 走 `--plugin-dir` 手工副本，不读克隆 → 同一补丁手工同步过去
 - must never:
@@ -16,13 +16,12 @@ oss:自构建
 
 oss:分支
 - What:
-  - 镜像分支为 `main`，补丁分支为 `custom`（默认）。
+  - `main` 是唯一的长期分支，承载全部自有补丁（默认）。
 - Why:
   - human: 因为主线的更新我们是要追的，不是分支之后就直接维护成完全自己的
 - How:
   - agent: 同步时
-    -- `main` → 服务端 fast-forward 到 `upstream/main`
-    -- `custom` → rebase 到新的 `main`，补丁逐条重放
+    -- `main` → rebase 到 `upstream/main`，补丁逐条重放
 - Rules:
   - human: 我们的维护规则跟着主线走：主线要的，我们也要；主线没有的，我们自己加
   - agent: 同步基线为 `upstream/main`——上游无 tag、无 release
