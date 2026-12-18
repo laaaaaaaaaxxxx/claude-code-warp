@@ -327,17 +327,19 @@ STOP_DIR=$(mktemp -d)
 mkdir "$STOP_DIR/tasks"
 : > "$STOP_DIR/transcript.jsonl"
 
-# Prints the terminal sequence on-stop.sh hands Claude Code for the given background tasks.
+# Prints the terminal sequence on-stop.sh hands Claude Code for the given background tasks and
+# session crons.
 stop_sequence() {
-    jq -nc --arg transcript "$STOP_DIR/transcript.jsonl" --argjson tasks "$1" \
-        '{session_id: "s1", cwd: "/tmp/proj", transcript_path: $transcript, background_tasks: $tasks}' |
+    jq -nc --arg transcript "$STOP_DIR/transcript.jsonl" --argjson tasks "$1" --argjson crons "${2:-[]}" \
+        '{session_id: "s1", cwd: "/tmp/proj", transcript_path: $transcript, background_tasks: $tasks, session_crons: $crons}' |
         WARP_CLI_AGENT_PROTOCOL_VERSION=1 WARP_CLIENT_VERSION=local CLAUDE_CODE_VERSION=2.1.141 \
             bash "$HOOK_DIR/on-stop.sh" | jq -r '.terminalSequence'
 }
 
-# Prints the JSON body Warp receives when Claude Code stops with the given background tasks.
+# Prints the JSON body Warp receives when Claude Code stops with the given background tasks and
+# session crons.
 stop_body() {
-    stop_sequence "$1" |
+    stop_sequence "$@" |
         cut -d ';' -f 4-16 | tr -d '\007'    # Warp keeps 16 fields and the body starts at the 4th
 }
 
@@ -376,6 +378,9 @@ HEAVY=$(for i in 1 2 3 4 5; do
 done | jq -sc .)
 SEQUENCE_BYTES=$(stop_sequence "$HEAVY" | tr -d '\n' | wc -c | tr -d ' ')
 assert_eq "five long-running shells fit in 4096 bytes ($SEQUENCE_BYTES)" "true" "$([ "$SEQUENCE_BYTES" -le 4096 ] && echo true || echo false)"
+CRON='{"id":"cron1","schedule":"43 9 19 12 *","recurring":false,"prompt":"Recheck tomorrow"}'
+BODY=$(stop_body "[]" "[$CRON]")
+assert_json_field "pending cron does not keep the session in progress" "$BODY" "has(\"session_cron_count\")" "false"
 
 # Writes the transcript's queue operations, one "<operation> <content>" argument each.
 queue_ops() {

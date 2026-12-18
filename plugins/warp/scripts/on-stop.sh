@@ -66,10 +66,11 @@ if [ -n "$TRANSCRIPT_PATH" ] && [ -f "$TRANSCRIPT_PATH" ]; then
     fi
 fi
 
-# Claude Code wakes the agent again when a background task finishes or a session cron fires,
-# and runs a prompt queued during the turn right after Stop without another UserPromptSubmit,
-# so a Stop with any of them pending is a pause rather than the end of the session. Background
-# shells (Bash run_in_background, Monitor) are not counted: the agent is idle while they run.
+# Claude Code wakes the agent again when a background task finishes, and runs a prompt queued
+# during the turn right after Stop without another UserPromptSubmit, so a Stop with either pending
+# is a pause rather than the end of the session. Background shells (Bash run_in_background,
+# Monitor) are not counted: the agent is idle while they run. Session crons are not counted either:
+# a firing cron submits its prompt through UserPromptSubmit, which marks the session busy again.
 # Default to 0 so --argjson always receives a number and the notification is never dropped.
 BACKGROUND_TASK_COUNT=$(echo "$INPUT" | jq -r '[.background_tasks // [] | .[] | select(.type != "shell" and .type != "monitor")] | length' 2>/dev/null)
 # A task without a command has no shell behind it, such as the monitor for a published artifact.
@@ -81,7 +82,6 @@ if [ "$BACKGROUND_SHELLS" != "[]" ]; then
     BACKGROUND_SHELLS=$(echo "$BACKGROUND_SHELLS" | jq -c --arg listening "$(listening_task_ids)" \
         '($listening | split("\n")) as $ids | map({description, command, is_service: (.id | IN($ids[]))})')
 fi
-SESSION_CRON_COUNT=$(echo "$INPUT" | jq -r '.session_crons // [] | length' 2>/dev/null)
 # guard: Claude Code merges task notifications still in the queue into one enqueue and logs no
 # dequeue for the originals, so a plain enqueue - dequeue - remove count would keep them pending
 # forever. A remove whose text differs from its enqueue (cross-session messages) still takes one
@@ -106,7 +106,6 @@ BODY=$(build_payload "$INPUT" "stop" \
     --arg response "$RESPONSE" \
     --arg transcript_path "$TRANSCRIPT_PATH" \
     --argjson background_task_count "$(( ${BACKGROUND_TASK_COUNT:-0} + QUEUED_PROMPT_COUNT ))" \
-    --argjson session_cron_count "${SESSION_CRON_COUNT:-0}" \
     --argjson background_shells "$BACKGROUND_SHELLS")
 
 "$SCRIPT_DIR/warp-notify.sh" "warp://cli-agent" "$BODY"

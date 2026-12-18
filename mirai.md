@@ -165,3 +165,20 @@ commit:命令只送首行
   - agent: Stop 事件到达时
     -- 命令多行 → 只送第一行
     -- 首行超过 120 字 → 前 117 字加 `...`
+
+commit:会话 cron 不算在跑
+- title:
+  - 🐛 fix(EPY-1230): Stop 时会话 cron 不再算作待处理工作
+- What:
+  - agent: `stop` 不再带 `session_cron_count`，Warp 只按 `background_task_count` 判断会话是否还在跑；`claude-bridge-kiro` 的手工副本已同步。
+- Why:
+  - agent: STI-1078 建了次日 09:43 的一次性 cron，之后每次答完 Warp 都收到 `session_cron_count: 1`、停在 In progress；近 5 天 11 次这样的 stop，cron 一次都没在下一条事件前触发。
+  - agent: cron 到点时 Claude Code 照跑 UserPromptSubmit，`prompt_submit` 会把会话切回运行中。
+- tests:
+  - agent: `test-hooks.sh` 78 个全过，含新增 1 个：带一个 cron 的 stop 不带 `session_cron_count`；改之前它失败。
+  - agent: Claude Code 2.1.352 隔离会话实测：一次性 cron 到点触发 UserPromptSubmit，提示词即 cron 的 prompt；下一次 Stop 的 `session_crons` 为空。
+- How:
+  - agent: Stop 事件到达时
+    -- 只剩会话 cron → 计数为 0 → Warp 切成功
+    -- cron 到点 → UserPromptSubmit → Warp 切回运行中
+    -- `/loop` 或重复 cron → 每次触发各收一条完成通知
