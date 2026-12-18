@@ -73,7 +73,9 @@ fi
 # Default to 0 so --argjson always receives a number and the notification is never dropped.
 BACKGROUND_TASK_COUNT=$(echo "$INPUT" | jq -r '[.background_tasks // [] | .[] | select(.type != "shell" and .type != "monitor")] | length' 2>/dev/null)
 # A task without a command has no shell behind it, such as the monitor for a published artifact.
-BACKGROUND_SHELLS=$(echo "$INPUT" | jq -c '[.background_tasks // [] | .[] | select((.type == "shell" or .type == "monitor") and .command) | {id, description, command}]')
+# guard: Claude Code drops a terminalSequence over 4096 bytes without an error, and Warp shows only
+# a command's first line, so each command is cut to its first line and at most 120 characters.
+BACKGROUND_SHELLS=$(echo "$INPUT" | jq -c '[.background_tasks // [] | .[] | select((.type == "shell" or .type == "monitor") and .command) | {id, description, command: (.command | split("\n")[0] | if length > 120 then .[:117] + "..." else . end)}]')
 if [ "$BACKGROUND_SHELLS" != "[]" ]; then
     # A shell that listens on a port is most likely a service meant to stay up.
     BACKGROUND_SHELLS=$(echo "$BACKGROUND_SHELLS" | jq -c --arg listening "$(listening_task_ids)" \

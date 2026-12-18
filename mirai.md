@@ -146,3 +146,22 @@ commit:合并掉的通知不算排队
   - agent: `test-hooks.sh` 75 个全过，含新增 1 个：合并；改之前它失败。
   - agent: 回放近 30 天 5581 次 Stop：多报的 26 次全部清零（STI-1068、STI-1010），新增误报 0，真排队的 5 次照报。
   - agent: 新版 `on-stop.sh` 吃 STI-1068 截到 2026-12-12 08:09:25 的 transcript，`background_task_count` 从 Warp 当时收到的 2 变为 0。
+
+commit:命令只送首行
+- title:
+  - 🐛 fix(EPY-1230): 后台 shell 的命令只送首行、最多 120 字
+- What:
+  - agent: `background_shells` 每条的 `command` 只留首行，超过 120 字截成前 117 字加 `...`；`claude-bridge-kiro` 的手工副本已同步。
+- Why:
+  - agent: Claude Code 静默丢掉超过 4096 字节的 `terminalSequence`，hook 照报成功；5 个长命令把 `stop` 撑到 4374–5045 字节，Warp 收不到，一直停在 In progress。
+  - agent: Warp 悬停详情只画命令首行，见 warp 仓库的 `mirai.md` `commit:后台 shell 列表`。
+- Rules:
+  - agent: 经 `terminalSequence` 发给 Warp 的事件，整条序列不超过 4096 字节，按 UTF-8 计。
+- tests:
+  - agent: `test-hooks.sh` 77 个全过，含新增 2 个：多行命令只送首行、5 个长驻 shell 的整条序列不超过 4096 字节；分号用例改比截短后的原文。改之前这 3 个失败；拿掉分号转义，分号用例仍失败。
+  - agent: Claude Code 2.1.351 与 2.1.352 隔离会话实测：hook 返回的序列 4096 字节照写进终端，4097 字节起丢弃，3500 字、4500 字节同样丢弃。
+  - agent: 回放 2026-12-13 起 1382 次 Stop：原样有 9 次超过 4096 字节、全部没到 Warp；截短后最大 2559 字节。
+- How:
+  - agent: Stop 事件到达时
+    -- 命令多行 → 只送第一行
+    -- 首行超过 120 字 → 前 117 字加 `...`

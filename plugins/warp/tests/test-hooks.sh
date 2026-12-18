@@ -327,12 +327,17 @@ STOP_DIR=$(mktemp -d)
 mkdir "$STOP_DIR/tasks"
 : > "$STOP_DIR/transcript.jsonl"
 
-# Prints the JSON body Warp receives when Claude Code stops with the given background tasks.
-stop_body() {
+# Prints the terminal sequence on-stop.sh hands Claude Code for the given background tasks.
+stop_sequence() {
     jq -nc --arg transcript "$STOP_DIR/transcript.jsonl" --argjson tasks "$1" \
         '{session_id: "s1", cwd: "/tmp/proj", transcript_path: $transcript, background_tasks: $tasks}' |
         WARP_CLI_AGENT_PROTOCOL_VERSION=1 WARP_CLIENT_VERSION=local CLAUDE_CODE_VERSION=2.1.141 \
-            bash "$HOOK_DIR/on-stop.sh" | jq -r '.terminalSequence' |
+            bash "$HOOK_DIR/on-stop.sh" | jq -r '.terminalSequence'
+}
+
+# Prints the JSON body Warp receives when Claude Code stops with the given background tasks.
+stop_body() {
+    stop_sequence "$1" |
         cut -d ';' -f 4-16 | tr -d '\007'    # Warp keeps 16 fields and the body starts at the 4th
 }
 
@@ -356,13 +361,21 @@ assert_json_field "shells and monitors are listed" "$BODY" ".background_shells |
 assert_json_field "shell that listens on a port is a service" "$BODY" ".background_shells[0].is_service" "true"
 assert_json_field "shell without a port is not a service" "$BODY" ".background_shells[1].is_service" "false"
 assert_json_field "task id stays out of the message" "$BODY" ".background_shells[0] | has(\"id\")" "false"
+assert_json_field "multi-line command sends only its first line" "$BODY" ".background_shells[1].command" "pytest -q"
 BODY=$(stop_body "[]")
 assert_json_field "no shells report an empty list" "$BODY" ".background_shells | tojson" "[]"
 BODY=$(stop_body "[$ARTIFACT,$WATCH]")
 assert_json_field "task without a command is not a shell" "$BODY" ".background_shells | map(.description) | tojson" '["Watch build log"]'
 assert_json_field "task without a command does not keep the session in progress" "$BODY" ".background_task_count" "0"
 BODY=$(stop_body "[$LONG]")
-assert_json_field "command with many semicolons arrives whole" "$BODY" ".background_shells[0].command" "$(echo "$LONG" | jq -r .command)"
+assert_json_field "command with many semicolons arrives cut to 120 characters" "$BODY" ".background_shells[0].command" "$(echo "$LONG" | jq -r '.command[:117] + "..."')"
+# Claude Code drops a terminal sequence over 4096 bytes and the hook never learns of it.
+HEAVY=$(for i in 1 2 3 4 5; do
+    jq -nc --arg i "$i" --arg c "$(printf 'until [ -e /tmp/flag-%s ]; do sleep 300; done; ' $(seq 25))" \
+        '{id: ("heavy" + $i), type: "shell", description: "Wait for flag", command: $c}'
+done | jq -sc .)
+SEQUENCE_BYTES=$(stop_sequence "$HEAVY" | tr -d '\n' | wc -c | tr -d ' ')
+assert_eq "five long-running shells fit in 4096 bytes ($SEQUENCE_BYTES)" "true" "$([ "$SEQUENCE_BYTES" -le 4096 ] && echo true || echo false)"
 
 # Writes the transcript's queue operations, one "<operation> <content>" argument each.
 queue_ops() {
